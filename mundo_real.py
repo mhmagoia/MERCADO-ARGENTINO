@@ -6,10 +6,11 @@ import streamlit as st
 from calculos import hoy
 from estilo import MESES
 from granos_tablas import sec
-from mundo_datos import ACTIVOS, COLORES, deflactar, mensual, recorte, serie_activo
+from mundo_datos import anual, deflactar, info_activo, info_indice, recorte
+from mundo_fuentes import ACTIVOS, COLORES
 from ui import VIOLETA, fmt, tarjetas
 
-VERSION = 1
+VERSION = 2
 DEFLACTORES = {"IPP de commodities (el que usa tu Excel)": "IPP", "IPC consumidor (CPI-U)": "IPC"}
 ICONOS = {"Soja": "barras", "Trigo": "barras", "Maíz": "barras", "Oro": "dolar", "S&P 500": "tendencia"}
 
@@ -26,26 +27,27 @@ def _lineas(series, titulo, y):
     st.plotly_chart(fig, key=titulo)
 
 
-def vista_real(S, fmi, anios):
+def vista_real(S, subidos, fmi, anios, escala):
     sec("Cotizaciones ajustadas por inflación (precios constantes)", VIOLETA)
     c1, c2, c3 = st.columns([3, 3, 2])
     etiqueta = c1.radio("Deflactor", list(DEFLACTORES), key="r_defl")
     anio = c2.select_slider("Base: enero de", options=list(range(1980, hoy().year + 1)), value=2000, key="r_base")
     con_nominal = c3.checkbox("Mostrar nominal", key="r_nom")
-    defl = S.get(DEFLACTORES[etiqueta])
-    if defl is None or defl.empty:
-        st.warning(f"No se pudo leer el índice «{etiqueta}».")
+    ind = info_indice(S, DEFLACTORES[etiqueta], subidos)
+    if not ind:
+        st.warning(f"No hay datos del índice «{etiqueta}».")
         return
+    defl, conv = ind["mensual"], (anual if escala == "Anual" else (lambda s: s))
     base, reales, nominales, items = pd.Timestamp(anio, 1, 1), {}, {}, []
     for n in ACTIVOS:
-        s = serie_activo(S, n, fmi)
-        if s is None or s.empty:
+        i = info_activo(S, n, fmi, subidos)
+        if not i:
             continue
-        m = mensual(s)
+        m = i["mensual"]
         r = deflactar(m, defl, base)
         if r.empty:
             continue
-        reales[n], nominales[n] = recorte(r, anios), recorte(m, anios)
+        reales[n], nominales[n] = recorte(conv(r), anios), recorte(conv(m), anios)
         vs = (r.iloc[-1] / r.median() - 1) * 100
         items.append((n, ("+" if vs > 0 else "") + fmt(vs, 1, suf="%"), None, ICONOS[n]))
     if not reales:
@@ -67,9 +69,10 @@ def vista_real(S, fmi, anios):
     with b:
         grupo(["S&P 500"], f"S&P 500: valor real en puntos de {ref}", "puntos constantes")
     u = defl.index[-1]
+    viejo = (pd.Timestamp(hoy()) - u).days > 75
     st.caption(f"Precio real = precio nominal × índice del mes base ÷ índice de cada mes (la cuenta de tu Excel). "
-               f"Deflactor: {etiqueta}; último dato publicado: {MESES[u.month - 1]}-{u.year}, y los meses posteriores usan ese valor. "
-               "La mediana se calcula sobre todo el historial disponible de cada fuente (Chicago desde 2000, FMI desde 1980). "
+               f"Deflactor: {etiqueta}; último dato: {MESES[u.month - 1]}-{u.year} ({ind['origen']}{', desactualizado' if viejo else ''}), "
+               "y los meses posteriores usan ese valor. La mediana se calcula sobre todo el historial disponible de cada serie. "
                "Tu Excel ajusta con el IPP de commodities (PPIACO), que no es el IPC de consumidores.")
 
 # FIN mundo_real.py

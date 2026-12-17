@@ -8,6 +8,7 @@ from granos import CULTIVOS, chequeo, tabla_base
 from granos_datos import COLS, cierres_a3, dolar_futuro, pizarra, rueda_abierta
 from granos_tablas import NUM2, PCT, elegir_precios, estilo_tabla, resumen_mes, sec
 from ui import AZUL, VERDE, VIOLETA, fmt, tarjetas
+from vivo_a3 import precios_vivo, simbolos_de
 
 def vista_granos(notes, bonos, tc, cer, lecaps, cers, flujos, safe):
     piz = safe("BCR · pizarra", pizarra) or {}
@@ -34,7 +35,12 @@ def vista_granos(notes, bonos, tc, cer, lecaps, cers, flujos, safe):
     modo = st.radio("Precio de los futuros", ["Automático", "Ajuste", "Último operado"], horizontal=True, key="precio_fut",
                     help="Automático: durante la rueda (10:30 a 17:00) el último operado y, si un contrato no operó, su ajuste; "
                          "fuera de horario, el ajuste. También podés fijar uno de los dos.")
-    auto, fecha, ultimo, texto = elegir_precios(a3, rava_dlr, abierta, modo)
+    vivo = None
+    if a3 and (modo == "Último operado" or (modo == "Automático" and abierta)):
+        vivo = safe("A3 · visor en tiempo real", precios_vivo, simbolos_de(a3))
+        if vivo and vivo.get("estado"):
+            abierta = vivo["estado"] == "online"
+    auto, fecha, ultimo, texto = elegir_precios(a3, rava_dlr, abierta, modo, vivo)
     sec("Precios de futuros (Matba Rofex / A3)" + (f" · {'último operado' if ultimo else 'ajuste'} del {fecha:%d/%m/%Y}" if fecha else "")
         + ", editables", AZUL)
     if texto:
@@ -126,6 +132,6 @@ def vista_granos(notes, bonos, tc, cer, lecaps, cers, flujos, safe):
                "letra; negativa: conviene lo segundo. La tasa sale de la LECAP o BONCAP del Tesoro que vence el mismo mes "
                "que el futuro; si no hay, de la más cercana. El vencimiento se toma como el último día hábil del mes, sin feriados.")
 
-VERSION = 1
+VERSION = 2
 
 # FIN granos_vista.py

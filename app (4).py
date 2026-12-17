@@ -23,6 +23,7 @@ try:
     from macro import vista_macro
     from ui import ult, vista_resumen
     from vistas import vista_letras
+    from mundo_fuentes import forzar
     from mundo_vista import vista_mundo
 except ImportError as e:
     st.error(f"Falta subir o actualizar un archivo del repositorio ({e}). Subí todos los archivos del ZIP, no solo algunos.")
@@ -30,8 +31,9 @@ except ImportError as e:
 
 import importlib  # noqa: E402
 
-REQUERIDAS = {n: 1 for n in ("calculos", "fuentes", "ui", "estilo", "vistas", "macro", "bonos", "granos", "granos_datos",
-                             "granos_tablas", "granos_vista", "icono_movil", "mundo_datos", "mundo_real", "mundo_vista")}
+REQUERIDAS = {"calculos": 1, "fuentes": 1, "ui": 1, "estilo": 1, "vistas": 1, "macro": 1, "bonos": 1, "granos": 1,
+              "granos_datos": 1, "granos_tablas": 2, "granos_vista": 2, "icono_movil": 1, "vivo_a3": 1, "mundo_csv": 1,
+              "mundo_fuentes": 2, "mundo_datos": 2, "mundo_carga": 1, "mundo_real": 2, "mundo_vista": 2}
 viejos = [n for n, v in REQUERIDAS.items() if getattr(importlib.import_module(n), "VERSION", 0) < v]
 if viejos:
     st.error("Hay archivos desactualizados en el repositorio: " + ", ".join(f"{n}.py" for n in viejos)
@@ -49,7 +51,7 @@ def safe(nombre, fn, *a):
         ESTADO[nombre] = "❌ sin datos" if getattr(r, "empty", False) else "✅"
         return r
     except Exception as e:
-        ESTADO[nombre] = f"❌ {type(e).__name__}"
+        ESTADO[nombre] = f"❌ {type(e).__name__}: {str(e)[:90]}"
         return None
 
 
@@ -60,6 +62,7 @@ with st.sidebar:
     refresco = st.select_slider("Actualizar cada", ["30s", "1m", "2m", "5m"], "1m")
     if st.button("Actualizar ahora"):
         st.cache_data.clear()
+        forzar()
     st.caption("Los datos de mercado pueden tener demora. Esto no es asesoramiento financiero.")
     lema()
 

@@ -1,94 +1,42 @@
-"""Datos de la pestaña Agro mundial: Yahoo Finance (Chicago, oro, S&P 500) y FRED (inflación, tasas, precios del FMI)."""
-import io
-import time
-from concurrent.futures import ThreadPoolExecutor
+"""Series de la pestaña Agro mundial: historial base (carpeta datos/), datos en vivo y archivos propios; escalas y precios reales."""
+from pathlib import Path
 
 import pandas as pd
-import requests
 import streamlit as st
 
-VERSION = 1
-UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
-DESDE = "1980-01-01"
-# nombre: (símbolo de Yahoo, factor a la unidad mostrada, serie del FMI en FRED, unidad)
-# Chicago cotiza en centavos de USD por bushel: soja y trigo 36,7437 bu/t y maíz 39,3683 bu/t -> USD por tonelada.
-ACTIVOS = {"Soja": ("ZS=F", 0.367437, "PSOYBUSDM", "USD/t"), "Trigo": ("ZW=F", 0.367437, "PWHEAMTUSDM", "USD/t"),
-           "Maíz": ("ZC=F", 0.393683, "PMAIZMTUSDM", "USD/t"), "Oro": ("GC=F", 1.0, None, "USD/oz"),
-           "S&P 500": ("^GSPC", 1.0, "SP500", "pts")}
-FRED = {"IPC": "CPIAUCNS", "IPP": "PPIACO", "Fed": "DFF", "UST2": "DGS2", "UST10": "DGS10", "Spread": "T10Y2Y",
-        "Real10": "DFII10", "BE10": "T10YIE", "Desempleo": "UNRATE", "Dolar": "DTWEXBGS"}
-COLORES = {"Soja": "#17A673", "Trigo": "#F59E0B", "Maíz": "#6D4AFF", "Oro": "#D4A017", "S&P 500": "#2457E6"}
+from mundo_csv import leer_csv
+from mundo_fuentes import ACTIVOS
+
+VERSION = 2
+DIR = Path(__file__).parent / "datos"
+ARCHIVOS = {"Soja": "soja", "Trigo": "trigo", "Maíz": "maiz", "Oro": "oro", "S&P 500": "sp500", "IPP": "ipp", "IPC": "ipc"}
+GRANOS = ("Soja", "Trigo", "Maíz")
 
 
-def _fred(id_, desde=DESDE):
-    r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": id_, "cosd": desde}, headers=UA, timeout=30)
-    r.raise_for_status()
-    d = pd.read_csv(io.StringIO(r.text))
-    d.columns = ["fecha", "valor"]
-    d["fecha"], d["valor"] = pd.to_datetime(d["fecha"]), pd.to_numeric(d["valor"], errors="coerce")
-    return d.dropna().set_index("fecha")["valor"].sort_index()
-
-
-def _yahoo(simbolo, factor, desde=DESDE):
-    p1, p2 = int(pd.Timestamp(desde).timestamp()), int(time.time()) + 86400
-    ultimo = "sin respuesta"
-    for host in ("query1", "query2"):
-        for _ in range(2):
+@st.cache_data(ttl=600, show_spinner=False)
+def base_archivos():
+    """Historial de la carpeta datos/ tal como cotiza el mercado (los granos, en centavos por bushel)."""
+    out = {}
+    for nombre, arch in ARCHIVOS.items():
+        f = DIR / f"{arch}.csv"
+        if f.exists():
             try:
-                r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{simbolo}", headers=UA, timeout=25,
-                                 params={"period1": p1, "period2": p2, "interval": "1d", "events": "history"})
-                if r.status_code == 200:
-                    res = r.json()["chart"]["result"][0]
-                    zona = (res.get("meta") or {}).get("exchangeTimezoneName") or "UTC"
-                    idx = pd.to_datetime(res["timestamp"], unit="s", utc=True).tz_convert(zona).tz_localize(None).normalize()
-                    s = pd.Series(res["indicators"]["quote"][0]["close"], index=idx, dtype="float64").dropna()
-                    s = s[~s.index.duplicated(keep="last")].sort_index() * factor
-                    if len(s):
-                        return s
-                ultimo = f"HTTP {r.status_code}"
-            except Exception as e:
-                ultimo = type(e).__name__
-            time.sleep(1.0)
-    raise RuntimeError(ultimo)
+                out[nombre] = leer_csv(f.read_bytes())
+            except Exception:
+                pass
+    return out
 
 
-@st.cache_data(ttl=900, show_spinner="Cargando datos de Chicago, EEUU y el FMI…")
-def datos_mundo():
-    """{'series': {nombre: Series}, 'errores': {nombre: motivo}}. Cada fuente que falla queda en 'errores'."""
-    tareas = {}
-    for n, (sim, fac, fmi, _) in ACTIVOS.items():
-        tareas[n] = lambda sim=sim, fac=fac: _yahoo(sim, fac)
-        if fmi:
-            tareas[f"FMI {n}"] = lambda fmi=fmi: _fred(fmi)
-    for n, i in FRED.items():
-        tareas[n] = lambda i=i: _fred(i)
-
-    def correr(item):
-        n, fn = item
-        try:
-            return n, fn(), None
-        except Exception as e:
-            return n, None, f"{type(e).__name__}: {e}"
-    with ThreadPoolExecutor(6) as ex:
-        res = list(ex.map(correr, tareas.items()))
-    series = {n: s for n, s, _ in res if s is not None}
-    if not series:
-        raise RuntimeError("ninguna fuente respondió")
-    return {"series": series, "errores": {n: e for n, s, e in res if s is None}}
-
-
-def serie_activo(S, n, fmi):
-    """Serie del activo: Chicago (diaria) o FMI (mensual). Si falta Yahoo, usa el respaldo de FRED
-    (precio global del FMI en los granos; el S&P 500 de FRED, con unos 10 años de historia)."""
-    if n in ("Soja", "Trigo", "Maíz") and (fmi or n not in S):
-        return S.get(f"FMI {n}")
-    if n not in S:
-        return S.get(f"FMI {n}")
-    return S.get(n)
-
-
-def recorte(s, anios):
-    return s if anios is None or s is None or s.empty else s[s.index >= s.index[-1] - pd.DateOffset(years=anios)]
+def base_total(n, subidos):
+    """Historial base de 'n': archivo del repositorio (convertido a USD/t en los granos) más lo subido en la sesión."""
+    b = base_archivos().get(n)
+    if b is not None and n in GRANOS:
+        b = b * ACTIVOS[n][1]
+    u = subidos.get(n)
+    if b is None or u is None:
+        return b if u is None else u
+    t = pd.concat([b, u]).sort_index()
+    return t[~t.index.duplicated(keep="last")]
 
 
 def mensual(s):
@@ -96,6 +44,60 @@ def mensual(s):
     m = s.groupby(s.index.to_period("M")).last()
     m.index = m.index.to_timestamp()
     return m
+
+
+def anual(s):
+    a = s.groupby(s.index.year).last()
+    a.index = pd.to_datetime([f"{y}-01-01" for y in a.index])
+    return a
+
+
+def combinar(base, vivo):
+    """Historial base + datos en vivo (el dato en vivo pisa al base). None si no hay nada."""
+    partes = [s for s in (base, vivo) if s is not None and len(s)]
+    if not partes:
+        return None
+    t = pd.concat(partes).sort_index()
+    t = t[~t.index.duplicated(keep="last")]
+    diaria = vivo if vivo is not None and len(vivo) > 30 and vivo.index.to_series().diff().median() < pd.Timedelta(days=5) else None
+    return {"mensual": mensual(t), "diaria": diaria, "ultimo": t.index[-1],
+            "origen": "en vivo" if vivo is not None and len(vivo) else "archivo"}
+
+
+def info_activo(S, n, fmi, subidos):
+    """S: {clave: serie en vivo}. Granos: Chicago (Yahoo + historial) o FMI (serie propia, no se mezcla con Chicago);
+    S&P 500: Yahoo o, si falta, FRED. Devuelve dict con mensual, diaria, ultimo y origen."""
+    base = base_total(n, subidos)
+    if n in GRANOS:
+        if fmi:
+            return combinar(None, S.get(f"FMI {n}"))
+        vivo = S.get(n)
+        if vivo is None and base is None:  # sin Yahoo ni archivo, el FMI es lo único que hay
+            r = combinar(None, S.get(f"FMI {n}"))
+            return r and {**r, "origen": "FMI (respaldo)"}
+        return combinar(base, vivo)
+    vivo = S.get(n)
+    if vivo is None and n == "S&P 500":
+        vivo = S.get("FMI S&P 500")
+    return combinar(base, vivo)
+
+
+def info_indice(S, n, subidos):
+    """Índice de precios de EEUU ('IPP' o 'IPC'): FRED en vivo sobre el historial del repositorio (dict de combinar)."""
+    return combinar(base_total(n, subidos), S.get(n))
+
+
+def en_escala(info, escala):
+    """(serie, nota). 'Diario' solo si hay datos diarios; si no, se muestra mensual y se avisa."""
+    if escala == "Diario":
+        if info["diaria"] is not None:
+            return info["diaria"], None
+        return info["mensual"], "sin datos diarios, se muestra mensual"
+    return (anual(info["mensual"]) if escala == "Anual" else info["mensual"]), None
+
+
+def recorte(s, anios):
+    return s if anios is None or s is None or s.empty else s[s.index >= s.index[-1] - pd.DateOffset(years=anios)]
 
 
 def interanual(m):

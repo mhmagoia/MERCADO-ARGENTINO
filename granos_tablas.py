@@ -36,7 +36,7 @@ def sec(t, color):
     st.markdown(f'<div class="sec" style="--ac:{color}">{t}</div>', unsafe_allow_html=True)
 
 
-def elegir_precios(a3, rava_dlr, abierta, modo):
+def elegir_precios(a3, rava_dlr, abierta, modo, vivo=None):
     """Precios de los futuros según el modo. Devuelve (precios, fecha, usa_ultimo, texto de estado).
     Automático: con la rueda abierta, el último operado (y el ajuste donde no operó); cerrada, el ajuste."""
     ultimo = modo == "Último operado" or (modo == "Automático" and abierta)
@@ -44,6 +44,8 @@ def elegir_precios(a3, rava_dlr, abierta, modo):
         return {"dlr": rava_dlr, "soja": {}, "maiz": {}, "trigo": {}}, None, ultimo, ""
     aj, ul = a3["ajuste"], a3["ultimo"]
     sel = {k: {**aj[k], **ul[k]} for k in aj} if ultimo else aj   # sin operaciones: queda el ajuste
+    if ultimo and vivo:  # soja, maíz y trigo: último operado en tiempo real del visor de A3
+        sel = {**sel, **{c: {**sel[c], **d} for c, d in vivo["precios"].items()}}
     fecha = a3["fecha_ultimo"] if ultimo else a3["fecha_ajuste"]
     precios = {**sel, "dlr": {**sel["dlr"], **(rava_dlr if ultimo else {})}}  # Rava: dólar de los primeros meses, más fresco
     estado = "Rueda abierta" if abierta else "Mercado cerrado"
@@ -51,10 +53,13 @@ def elegir_precios(a3, rava_dlr, abierta, modo):
         return precios, fecha, ultimo, f"{estado}: ajuste oficial del {fecha:%d/%m/%Y} (CEM de A3)."
     texto = (f"{estado}: último operado del {fecha:%d/%m/%Y} (CEM de A3); los contratos sin operaciones usan su ajuste"
              + (" y el dólar de los primeros meses viene de Rava." if rava_dlr else "."))
-    if abierta and fecha < hoy():
-        texto += " El CEM todavía no publicó operaciones de hoy, así que no hay precios más frescos que esos."
+    n_vivo = sum(len(d) for d in vivo["precios"].values()) if vivo else 0
+    if n_vivo:
+        texto += f" Soja, maíz y trigo: último operado en tiempo real del visor de A3 ({n_vivo} contratos, {vivo['hora']:%H:%M})."
+    elif abierta and fecha < hoy():
+        texto += " El CEM todavía no publicó operaciones de hoy y el visor en tiempo real no respondió: no hay precios más frescos que esos."
     return precios, fecha, ultimo, texto
 
-VERSION = 1
+VERSION = 2
 
 # FIN granos_tablas.py
