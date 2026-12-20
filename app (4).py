@@ -33,11 +33,23 @@ import importlib  # noqa: E402
 
 REQUERIDAS = {"calculos": 1, "fuentes": 1, "ui": 1, "estilo": 1, "vistas": 1, "macro": 1, "bonos": 1, "granos": 1,
               "granos_datos": 1, "granos_tablas": 2, "granos_vista": 2, "icono_movil": 1, "vivo_a3": 1, "mundo_csv": 1,
-              "mundo_fuentes": 2, "mundo_datos": 2, "mundo_carga": 1, "mundo_real": 2, "mundo_vista": 2}
-viejos = [n for n, v in REQUERIDAS.items() if getattr(importlib.import_module(n), "VERSION", 0) < v]
-if viejos:
-    st.error("Hay archivos desactualizados en el repositorio: " + ", ".join(f"{n}.py" for n in viejos)
-             + ". Subí la versión nueva de cada uno (el ZIP los trae todos).")
+              "mundo_fuentes": 3, "mundo_datos": 3, "mundo_carga": 1, "mundo_real": 2, "mundo_vista": 3, "datos_base": 1}
+
+
+def _problema(nombre, minima):
+    """None si el archivo está al día; si no, el motivo."""
+    try:
+        v = getattr(importlib.import_module(nombre), "VERSION", 0)
+    except Exception as e:
+        return f"{nombre}.py: no se puede cargar ({type(e).__name__}: {str(e)[:80]})"
+    return None if v >= minima else f"{nombre}.py: versión vieja"
+
+
+problemas = [p for p in (_problema(n, v) for n, v in REQUERIDAS.items()) if p]
+if problemas:
+    st.error("Hay archivos desactualizados o faltantes en el repositorio:\n\n" + "\n".join(f"- {p}" for p in problemas)
+             + "\n\nSubí la versión nueva de cada uno (el ZIP los trae todos). Si un archivo dice «no se puede cargar», "
+               "suele ser que otro archivo del que depende sigue siendo el viejo.")
     st.stop()
 
 estilos()
