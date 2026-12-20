@@ -7,7 +7,7 @@ import pandas as pd
 import requests
 import streamlit as st
 
-VERSION = 2
+VERSION = 3
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
 DESDE = "1980-01-01"
 # nombre: (símbolo de Yahoo, factor a la unidad mostrada, serie de respaldo en FRED, unidad)
@@ -24,13 +24,13 @@ TTL_YAHOO, TTL_FRED, REINTENTO = 300, 3600, 120
 def _fred(id_, clave=None):
     """Con clave gratuita de FRED (secreto FRED_API_KEY) usa la API oficial; sin clave, el CSV público."""
     if clave:
-        r = requests.get("https://api.stlouisfed.org/fred/series/observations", headers=UA, timeout=15,
+        r = requests.get("https://api.stlouisfed.org/fred/series/observations", headers=UA, timeout=(8, 25),
                          params={"series_id": id_, "api_key": clave, "file_type": "json", "observation_start": DESDE})
         r.raise_for_status()
         s = pd.Series({pd.Timestamp(o["date"]): pd.to_numeric(o["value"], errors="coerce") for o in r.json()["observations"]},
                       dtype="float64")
         return s.dropna().sort_index()
-    r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": id_, "cosd": DESDE}, headers=UA, timeout=15)
+    r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": id_, "cosd": DESDE}, headers=UA, timeout=(8, 25))
     r.raise_for_status()
     d = pd.read_csv(io.StringIO(r.text))
     d.columns = ["fecha", "valor"]
@@ -38,7 +38,18 @@ def _fred(id_, clave=None):
     return d.dropna().set_index("fecha")["valor"].sort_index()
 
 
-def _yahoo(simbolo, factor):
+def _yahoo_yf(simbolo, factor):
+    """Con la librería yfinance, que imita un navegador y suele evitar el rechazo (429) de Yahoo."""
+    import yfinance as yf
+    h = yf.Ticker(simbolo).history(start=DESDE, interval="1d", auto_adjust=False)
+    s = h["Close"].dropna()
+    if s.empty:
+        raise RuntimeError("sin datos")
+    s.index = pd.DatetimeIndex(s.index).tz_localize(None).normalize()
+    return s[~s.index.duplicated(keep="last")].sort_index().astype("float64") * factor
+
+
+def _yahoo_directo(simbolo, factor):
     p1, p2 = int(pd.Timestamp(DESDE).timestamp()), int(time.time()) + 86400
     ultimo = "sin respuesta"
     for host in ("query1", "query2"):
@@ -56,7 +67,18 @@ def _yahoo(simbolo, factor):
             ultimo = f"HTTP {r.status_code}"
         except Exception as e:
             ultimo = f"{type(e).__name__}"
-    raise RuntimeError(f"Yahoo: {ultimo}")
+    raise RuntimeError(ultimo)
+
+
+def _yahoo(simbolo, factor):
+    """Yahoo Finance: primero yfinance y, si falla, el servicio directo. Si ambos fallan, informa los dos motivos."""
+    try:
+        return _yahoo_yf(simbolo, factor)
+    except Exception as e1:
+        try:
+            return _yahoo_directo(simbolo, factor)
+        except Exception as e2:
+            raise RuntimeError(f"Yahoo: yfinance {type(e1).__name__}; directo {e2}")
 
 
 def tareas_mundo(clave_fred=None):

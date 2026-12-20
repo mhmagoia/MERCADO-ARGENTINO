@@ -10,7 +10,7 @@ from mundo_fuentes import ACTIVOS, COLORES, obtener, tareas_mundo
 from mundo_real import vista_real
 from ui import AZUL, INDIGO, NARANJA, VERDE, fmt, grafico, tarjetas
 
-VERSION = 2
+VERSION = 3
 PERIODOS = {"1 año": 1, "5 años": 5, "10 años": 10, "20 años": 20, "Máximo": None}
 ICONOS = {"Soja": "barras", "Trigo": "barras", "Maíz": "barras", "Oro": "dolar", "S&P 500": "tendencia"}
 TASAS = [("Fed", "Tasa de la Fed (fondos federales)", 2, "%", "banco"), ("UST2", "Tesoro a 2 años", 2, "%", "tendencia"),
@@ -50,8 +50,8 @@ def vista_mundo(safe):
     estado_fuentes(store, infos, clave)
     vivos = {n: i for n, i in infos.items() if i}
     if not vivos:
-        st.warning("No hay datos de cotizaciones: las fuentes en vivo no respondieron y no hay archivos de historial. "
-                   "Mirá el estado de las fuentes o cargá un CSV propio.")
+        st.warning("No hay datos de cotizaciones: las fuentes en vivo no respondieron y falta el historial (subí datos_base.py o la "
+                   "carpeta datos/ al repositorio). Mirá el estado de las fuentes o cargá un CSV propio.")
     items = []
     for n, i in vivos.items():
         s = i["diaria"] if i["diaria"] is not None else i["mensual"]

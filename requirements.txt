@@ -3,3 +3,4 @@ plotly
 pandas
 requests
 websocket-client
+yfinance

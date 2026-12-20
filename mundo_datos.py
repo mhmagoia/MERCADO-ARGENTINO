@@ -7,7 +7,12 @@ import streamlit as st
 from mundo_csv import leer_csv
 from mundo_fuentes import ACTIVOS
 
-VERSION = 2
+try:
+    import datos_base
+except ImportError:
+    datos_base = None
+
+VERSION = 3
 DIR = Path(__file__).parent / "datos"
 ARCHIVOS = {"Soja": "soja", "Trigo": "trigo", "Maíz": "maiz", "Oro": "oro", "S&P 500": "sp500", "IPP": "ipp", "IPC": "ipc"}
 GRANOS = ("Soja", "Trigo", "Maíz")
@@ -15,15 +20,18 @@ GRANOS = ("Soja", "Trigo", "Maíz")
 
 @st.cache_data(ttl=600, show_spinner=False)
 def base_archivos():
-    """Historial de la carpeta datos/ tal como cotiza el mercado (los granos, en centavos por bushel)."""
+    """Historial base tal como cotiza el mercado (los granos, en centavos por bushel): carpeta datos/ y, si no está,
+    el archivo datos_base.py."""
     out = {}
     for nombre, arch in ARCHIVOS.items():
         f = DIR / f"{arch}.csv"
-        if f.exists():
-            try:
+        try:
+            if f.exists():
                 out[nombre] = leer_csv(f.read_bytes())
-            except Exception:
-                pass
+            elif datos_base is not None and arch in datos_base.NOMBRES:
+                out[nombre] = leer_csv(datos_base.csv_de(arch))
+        except Exception:
+            pass
     return out
 
 
